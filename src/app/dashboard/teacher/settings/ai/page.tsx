@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api-client';
 import { AIProvider } from '@/lib/ai/types';
+import { GEMINI_MODEL_OPTIONS } from '@/lib/ai/gemini-models';
 
 const PROVIDER_METADATA: Record<AIProvider, {
   name: string;
@@ -28,15 +29,7 @@ const PROVIDER_METADATA: Record<AIProvider, {
     docUrl: 'https://aistudio.google.com/app/apikey',
     docLabel: 'Google AI Studio 官網',
     desc: 'Google 官方最新旗艦模型，具備優異的繁體中文理解力與百萬 Context，免費額度充足且出題穩定。',
-    models: [
-      { id: 'auto', label: '🤖 智慧自動選擇', desc: '自動匹配 Google 官方最新活躍的 Flash 模型' },
-      { id: 'gemini-3.8-flash', label: '⚡ Gemini 3.8 Flash (推薦首選)', desc: '新一代主力模型・適合複雜任務與四層次設題' },
-      { id: 'gemini-3.7-flash', label: '🧠 Gemini 3.7 Flash', desc: '程式開發・多步驟推理・邏輯嚴密' },
-      { id: 'gemini-3.6-flash', label: '🌐 Gemini 3.6 Flash', desc: '一般對話・多模態理解・文意流暢' },
-      { id: 'gemini-3.5-flash', label: '🚀 Gemini 3.5 Flash', desc: '一般對話・大量請求・穩定性佳' },
-      { id: 'gemini-3.5-flash-lite', label: '💰 Gemini 3.5 Flash-Lite', desc: '低成本・高頻率請求・回應迅速' },
-      { id: 'gemini-3.1-flash-lite', label: '🍃 Gemini 3.1 Flash-Lite', desc: '輕量化・高效率任務・低延遲' },
-    ],
+    models: GEMINI_MODEL_OPTIONS.map(({ id, label, desc }) => ({ id, label, desc })),
   },
   claude: {
     name: 'Anthropic Claude',

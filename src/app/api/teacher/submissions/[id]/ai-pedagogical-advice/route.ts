@@ -3,6 +3,7 @@ import { verifySessionToken } from '@/lib/jwt';
 import { getSubmissionById, getTestPaperById, saveSubmissionDirectly } from '@/lib/db';
 import { extractAndParseJSON } from '@/lib/json-helper';
 import { TestPaper, ExamSubmission, AiPedagogicalAdvice } from '@/lib/types';
+import { getAvailableGeminiModels } from '@/lib/ai/providers/gemini';
 
 export async function POST(
   req: NextRequest,
@@ -207,7 +208,7 @@ ${questionsPrompt}
 
 請以國小語文閱讀教練的視角，為 ${submission.studentName} 同學量身生成 JSON 結構化深度診斷與答題鏡像建議。`;
 
-  const modelsToTry = ['gemini-2.0-flash', 'gemini-1.5-flash'];
+  const modelsToTry = await getAvailableGeminiModels(apiKey);
 
   for (const model of modelsToTry) {
     try {

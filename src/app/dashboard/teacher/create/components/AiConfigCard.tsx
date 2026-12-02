@@ -3,6 +3,7 @@
 import React from 'react';
 import { Sparkles, RefreshCw, CheckCircle2, AlertCircle, ExternalLink, Key } from 'lucide-react';
 import { AIProvider } from '@/lib/ai/types';
+import { GEMINI_MODEL_OPTIONS, normalizePreferredGeminiModel } from '@/lib/ai/gemini-models';
 
 export interface AiConfigCardProps {
   provider: AIProvider;
@@ -292,31 +293,15 @@ export const AiConfigCard: React.FC<AiConfigCardProps> = ({
             {/* Google Gemini */}
             {provider === 'gemini' && (
               <select
-                value={preferredModels.gemini || 'auto'}
+                value={normalizePreferredGeminiModel(preferredModels.gemini)}
                 onChange={(e) => onModelChange('gemini', e.target.value)}
                 className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 font-medium focus:ring-2 focus:ring-sky-500 focus:outline-none"
               >
-                <option value="auto">
-                  🤖 智慧自動選擇（強烈推薦：自動匹配 Google 官方最新活躍的 Flash 模型）
-                </option>
-                <option value="gemini-3.8-flash">
-                  ⚡ Gemini 3.8 Flash（新一代主力模型・複雜任務與四層次設題推薦）
-                </option>
-                <option value="gemini-3.7-flash">
-                  🧠 Gemini 3.7 Flash（程式開發・多步驟推理・邏輯嚴密）
-                </option>
-                <option value="gemini-3.6-flash">
-                  🌐 Gemini 3.6 Flash（一般對話・多模態理解）
-                </option>
-                <option value="gemini-3.5-flash">
-                  🚀 Gemini 3.5 Flash（一般對話・大量請求）
-                </option>
-                <option value="gemini-3.5-flash-lite">
-                  💰 Gemini 3.5 Flash-Lite（低成本・高頻率請求）
-                </option>
-                <option value="gemini-3.1-flash-lite">
-                  🍃 Gemini 3.1 Flash-Lite（輕量化・高效率任務）
-                </option>
+                {GEMINI_MODEL_OPTIONS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.shortLabel}
+                  </option>
+                ))}
               </select>
             )}
 

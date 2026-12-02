@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken } from '@/lib/jwt';
+import { ACTIVE_FLASH_PRIORITY, isExcludedGeminiModel } from '@/lib/ai/gemini-models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 15;
@@ -54,31 +55,15 @@ export async function POST(req: NextRequest) {
         const data = await modelsRes.json().catch(() => ({ models: [] }));
         const availableModels: string[] = (data.models || [])
           .filter((m: any) => {
-            const name = ((m.name || '').replace(/^models\//, '')).toLowerCase();
+            const name = (m.name || '').replace(/^models\//, '');
             const isGeneration = Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent');
-            const isExcluded =
-              name.includes('tts') ||
-              name.includes('audio') ||
-              name.includes('image') ||
-              name.includes('imagen') ||
-              name.includes('embed') ||
-              name.includes('realtime') ||
-              name.includes('live') ||
-              name.includes('search') ||
-              name.includes('aqa') ||
-              name.includes('1.5');
-            return isGeneration && !isExcluded;
+            return isGeneration && !isExcludedGeminiModel(name);
           })
           .map((m: any) => m.name.replace(/^models\//, ''));
 
-        const topModel = availableModels.find((n) => n === 'gemini-3.8-flash')
-          || availableModels.find((n) => n === 'gemini-3.7-flash')
-          || availableModels.find((n) => n === 'gemini-3.6-flash')
-          || availableModels.find((n) => n === 'gemini-3.5-flash')
-          || availableModels.find((n) => n === 'gemini-3.5-flash-lite')
-          || availableModels.find((n) => n === 'gemini-3.1-flash-lite')
-          || availableModels.find((n) => n === 'gemini-2.5-flash')
-          || availableModels.find((n) => n.includes('flash'))
+        const topModel =
+          ACTIVE_FLASH_PRIORITY.map((m) => availableModels.find((n) => n === m || n.startsWith(`${m}-`))).find(Boolean)
+          || availableModels.find((n) => n.includes('flash') || n.includes('gemini-4'))
           || 'gemini-3.8-flash';
 
         // 額外發送 1-token 輕量試探請求，檢驗是否觸發 402 帳單額度欠費

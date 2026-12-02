@@ -3,50 +3,20 @@ import { GenerateParams } from '../types';
 import { buildPIRLSPrompt } from '../prompts';
 import { formatToTestPaper } from '../format-paper';
 import { extractAndParseJSON } from '@/lib/json-helper';
+import {
+  ACTIVE_FLASH_PRIORITY,
+  isExcludedGeminiModel,
+  normalizePreferredGeminiModel,
+} from '../gemini-models';
 
-/**
- * Google 官方 Flash 文字模型優先序
- * 優先順序：Gemini 3.8 > 3.7 > 3.6 > 3.5 > 3.5-Lite > 3.1-Lite > 2.5 > 2.0
- */
-export const ACTIVE_FLASH_PRIORITY = [
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-];
-
-/**
- * 嚴格過濾非文字生成模型（語音TTS、生圖、嵌入、即時串流）
- */
-function isExcludedGeminiModel(name: string): boolean {
-  const lower = name.toLowerCase();
-  return (
-    lower.includes('tts') ||
-    lower.includes('audio') ||
-    lower.includes('image') ||
-    lower.includes('imagen') ||
-    lower.includes('embed') ||
-    lower.includes('realtime') ||
-    lower.includes('live') ||
-    lower.includes('search') ||
-    lower.includes('aqa')
-  );
-}
+export { ACTIVE_FLASH_PRIORITY };
 
 /**
  * 動態探測該 API Key 當前可用且支援 generateContent 的文字推薦模型清單
- * 優先順序：Gemini 3.8 > 3.7 > 3.6 > 3.5 > 3.5-Lite > 3.1-Lite
+ * 優先順序：3.8-flash > 3.6-flash > 3.5-flash > 3.5-flash-lite > 3.1-flash-lite > 2.5-flash-lite > Gemini 4
  */
 export async function getAvailableGeminiModels(apiKey: string, preferredModel?: string): Promise<string[]> {
-  let preferred = (preferredModel || '').trim();
-  // 若偏好模型誤存了語音/TTS 實驗模型或舊版已停用模型，一律重設為 auto
-  if (preferred && (isExcludedGeminiModel(preferred) || preferred.includes('1.5'))) {
-    preferred = 'auto';
-  }
+  const preferred = normalizePreferredGeminiModel(preferredModel);
 
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
@@ -59,7 +29,7 @@ export async function getAvailableGeminiModels(apiKey: string, preferredModel?: 
         .filter((m: any) => {
           const name = (m.name || '').replace(/^models\//, '');
           const isGeneration = Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent');
-          return isGeneration && !isExcludedGeminiModel(name) && !name.includes('1.5');
+          return isGeneration && !isExcludedGeminiModel(name);
         })
         .map((m: any) => m.name.replace(/^models\//, ''));
 
@@ -68,10 +38,10 @@ export async function getAvailableGeminiModels(apiKey: string, preferredModel?: 
       // 若老師指定了有效特定模型，優先作為第 1 候選
       if (preferred && preferred !== 'auto') {
         const matched = activeNames.find((n) => n === preferred || n.startsWith(`${preferred}-`));
-        if (matched) candidates.push(matched);
+        candidates.push(matched || preferred);
       }
 
-      // 依官方活躍優先級填入備援（3.8 > 3.7 > 3.6 > 3.5 > 3.5-Lite > 3.1-Lite）
+      // 依官方活躍優先級填入備援
       for (const m of ACTIVE_FLASH_PRIORITY) {
         if (!candidates.includes(m)) {
           const matched = activeNames.find((n) => n === m || n.startsWith(`${m}-`));
@@ -81,16 +51,15 @@ export async function getAvailableGeminiModels(apiKey: string, preferredModel?: 
         }
       }
 
-      // 若上述偏好沒對應到，從過濾後的 activeNames 挑選任何含有 flash 的純文字模型
+      // 若上述偏好沒對應到，從過濾後的 activeNames 挑選任何含有 flash 或 gemini-4 的純文字模型
       if (candidates.length === 0) {
-        const anyFlash = activeNames.filter((n) => n.includes('flash') && !isExcludedGeminiModel(n));
-        if (anyFlash.length > 0) candidates.push(...anyFlash.slice(0, 2));
+        const anyActive = activeNames.filter((n) => (n.includes('flash') || n.includes('gemini-4')) && !isExcludedGeminiModel(n));
+        if (anyActive.length > 0) candidates.push(...anyActive.slice(0, 3));
       }
 
       // 最終保底備援
       if (!candidates.includes('gemini-3.8-flash')) candidates.push('gemini-3.8-flash');
-      if (!candidates.includes('gemini-3.5-flash')) candidates.push('gemini-3.5-flash');
-      if (!candidates.includes('gemini-2.5-flash')) candidates.push('gemini-2.5-flash');
+      if (!candidates.includes('gemini-3.5-flash-lite')) candidates.push('gemini-3.5-flash-lite');
 
       return candidates;
     }
@@ -99,11 +68,11 @@ export async function getAvailableGeminiModels(apiKey: string, preferredModel?: 
   }
 
   // 靜態備援清單（純文字現役官方模型）
-  if (preferred && preferred !== 'auto' && !isExcludedGeminiModel(preferred) && !preferred.includes('1.5')) {
-    const backup = preferred === 'gemini-3.8-flash' ? 'gemini-3.5-flash' : 'gemini-3.8-flash';
-    return [preferred, backup, 'gemini-2.5-flash'];
+  if (preferred && preferred !== 'auto') {
+    const backup = preferred === 'gemini-3.8-flash' ? 'gemini-3.5-flash-lite' : 'gemini-3.8-flash';
+    return [preferred, backup, 'gemini-4-hydrogen'];
   }
-  return ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+  return [...ACTIVE_FLASH_PRIORITY];
 }
 
 /**

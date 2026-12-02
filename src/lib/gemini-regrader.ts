@@ -1,6 +1,6 @@
 import { TestPaper, TestQuestion, StudentAnswer } from './types';
 import { extractAndParseJSON } from './json-helper';
-import { ACTIVE_FLASH_PRIORITY } from './ai/providers/gemini';
+import { getAvailableGeminiModels } from './ai/providers/gemini';
 
 export interface RegradeResult {
   questionId: string;
@@ -93,8 +93,8 @@ ${criteriaText}
 
 請以專業閱卷委員視角，對照文章內容與學生作答，輸出建議給分、審閱理由、找到的文本證據、深入的文本關聯【亮點】與具體指出落差的【待加強】指引。`;
 
-  // 優先嘗試活躍 Flash 模型
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+  // 優先動態探測當前活躍 Gemini 模型（優先 gemini-3.8-flash 等現役型號）
+  const modelsToTry = await getAvailableGeminiModels(apiKey);
 
   for (const model of modelsToTry) {
     try {

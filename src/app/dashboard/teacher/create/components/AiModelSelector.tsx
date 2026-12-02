@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Settings, Sparkles, Key, CheckCircle2, AlertTriangle, ExternalLink } from 'lucide-react';
 import { AIProvider } from '@/lib/ai/types';
+import { GEMINI_MODEL_OPTIONS, normalizePreferredGeminiModel } from '@/lib/ai/gemini-models';
 
 interface AiModelSelectorProps {
   provider: AIProvider;
@@ -101,17 +102,15 @@ export const AiModelSelector: React.FC<AiModelSelectorProps> = ({
           </label>
           {provider === 'gemini' && (
             <select
-              value={preferredModels.gemini || 'auto'}
+              value={normalizePreferredGeminiModel(preferredModels.gemini)}
               onChange={(e) => onModelChange('gemini', e.target.value)}
               className="flex-1 rounded-lg border border-slate-200 py-1 px-2.5 text-xs text-slate-800 bg-slate-50/50 font-medium focus:ring-1 focus:ring-sky-500 focus:outline-none"
             >
-              <option value="auto">🤖 智慧自動選擇 (推薦：官方最新 Flash 模型)</option>
-              <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash (新一代主力・複雜任務推薦)</option>
-              <option value="gemini-3.7-flash">🧠 Gemini 3.7 Flash (程式開發・多步驟推理)</option>
-              <option value="gemini-3.6-flash">🌐 Gemini 3.6 Flash (一般對話・多模態理解)</option>
-              <option value="gemini-3.5-flash">🚀 Gemini 3.5 Flash (一般對話・大量請求)</option>
-              <option value="gemini-3.5-flash-lite">💰 Gemini 3.5 Flash-Lite (低成本・高頻率請求)</option>
-              <option value="gemini-3.1-flash-lite">🍃 Gemini 3.1 Flash-Lite (輕量化・高效率任務)</option>
+              {GEMINI_MODEL_OPTIONS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.shortLabel}
+                </option>
+              ))}
             </select>
           )}
 
