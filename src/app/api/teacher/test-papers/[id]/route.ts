@@ -9,6 +9,12 @@ import {
 } from '@/lib/db';
 import { TestQuestion } from '@/lib/types';
 
+function resolveMultipleChoiceCorrectLabel(q?: TestQuestion): string {
+  if (!q) return '';
+  const correctOpt = q.options?.find((o) => o.isCorrect);
+  return (correctOpt?.label || q.correctAnswerLabel || '').trim().toUpperCase();
+}
+
 function hasQuestionScoringChanges(
   prevQuestions: TestQuestion[] = [],
   nextQuestions: TestQuestion[] = []
@@ -20,7 +26,7 @@ function hasQuestionScoringChanges(
     const prevQ = prevMap.get(nextQ.id);
     if (!prevQ) return true;
     if (
-      (prevQ.correctAnswerLabel || '').toUpperCase() !== (nextQ.correctAnswerLabel || '').toUpperCase() ||
+      resolveMultipleChoiceCorrectLabel(prevQ) !== resolveMultipleChoiceCorrectLabel(nextQ) ||
       prevQ.points !== nextQ.points ||
       prevQ.processLevelNumber !== nextQ.processLevelNumber ||
       prevQ.type !== nextQ.type
@@ -87,8 +93,21 @@ export async function PUT(
     );
   }
 
+  const prevQuestions = existing.questions || [];
   const body = await req.json();
-  const payload = body.testPaper || body;
+  const rawPayload = body.testPaper || body;
+  const payload = {
+    ...rawPayload,
+    ...(Array.isArray(rawPayload.questions)
+      ? {
+          questions: rawPayload.questions.map((q: TestQuestion) => {
+            if (q.type !== 'multiple_choice' || !Array.isArray(q.options)) return q;
+            const resolvedLabel = resolveMultipleChoiceCorrectLabel(q);
+            return resolvedLabel ? { ...q, correctAnswerLabel: resolvedLabel } : q;
+          }),
+        }
+      : {}),
+  };
   const updated = await updateTestPaper(params.id, payload);
 
   if (!updated) {
@@ -98,7 +117,7 @@ export async function PUT(
   let recalculatedCount = 0;
   if (
     Array.isArray(payload.questions) &&
-    hasQuestionScoringChanges(existing.questions, updated.questions)
+    hasQuestionScoringChanges(prevQuestions, updated.questions)
   ) {
     const recalcResult = await recalculateSubmissionsForTestPaper(updated);
     recalculatedCount = recalcResult.updatedCount;

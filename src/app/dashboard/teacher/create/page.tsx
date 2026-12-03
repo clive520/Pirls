@@ -777,14 +777,26 @@ A masterwork children storybook watercolor illustration for "${testPaper.title}"
   // 切換選擇題正確答案
   const setCorrectOption = (qIndex: number, optIndex: number) => {
     if (!testPaper) return;
-    const updated = { ...testPaper };
-    if (updated.questions[qIndex].options) {
-      updated.questions[qIndex].options = updated.questions[qIndex].options!.map((opt, i) => ({
-        ...opt,
-        isCorrect: i === optIndex,
-      }));
-      setTestPaper(updated);
-    }
+    const targetQ = testPaper.questions[qIndex];
+    if (!targetQ?.options) return;
+
+    const newOptions = targetQ.options.map((opt, i) => ({
+      ...opt,
+      isCorrect: i === optIndex,
+    }));
+    const correctLabel = newOptions[optIndex]?.label || targetQ.correctAnswerLabel;
+
+    const updatedQuestions = [...testPaper.questions];
+    updatedQuestions[qIndex] = {
+      ...targetQ,
+      options: newOptions,
+      correctAnswerLabel: correctLabel,
+    };
+
+    setTestPaper({
+      ...testPaper,
+      questions: updatedQuestions,
+    });
   };
 
   // 更新配分

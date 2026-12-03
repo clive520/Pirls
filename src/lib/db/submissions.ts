@@ -309,11 +309,12 @@ export async function recalculateSubmissionsForTestPaper(
 
       if (q.type === 'multiple_choice') {
         const studentAns = (ans.studentAnswer || '').trim();
-        const correctLabel = (q.correctAnswerLabel || '').trim();
+        const correctOpt = q.options?.find((o) => o.isCorrect) ||
+          q.options?.find((o) => o.label.toUpperCase() === (q.correctAnswerLabel || '').trim().toUpperCase());
+        const correctLabel = (correctOpt?.label || q.correctAnswerLabel || '').trim();
         const isCorrect = studentAns.toUpperCase() === correctLabel.toUpperCase();
         const newScore = isCorrect ? q.points : 0;
         const opt = q.options?.find((o) => o.label.toUpperCase() === studentAns.toUpperCase());
-        const correctOpt = q.options?.find((o) => o.label.toUpperCase() === correctLabel.toUpperCase());
 
         processEarned[pLevel] += newScore;
 
