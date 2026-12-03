@@ -306,7 +306,11 @@ export async function hasOutOfSyncSubmissions(testPaper: TestPaper): Promise<boo
         const { correctLabel } = resolveCorrectOptionForQuestion(q);
         const expectedCorrect = studentAns === correctLabel.toUpperCase();
         const expectedScore = expectedCorrect ? q.points : 0;
-        if (ans.isCorrect !== expectedCorrect || ans.score !== expectedScore) {
+        if (
+          ans.isCorrect !== expectedCorrect ||
+          ans.score !== expectedScore ||
+          (ans.teacherScore !== undefined && ans.teacherScore !== expectedScore)
+        ) {
           return true;
         }
       }
@@ -371,7 +375,9 @@ export async function recalculateSubmissionsForTestPaper(
           processLevelNumber: q.processLevelNumber,
           points: q.points,
           maxScore: q.points,
+          originalScore: newScore,
           score: newScore,
+          ...(ans.teacherScore !== undefined ? { teacherScore: newScore } : {}),
           isCorrect,
           code: isCorrect ? '10' : '79',
           aiFeedback: {
