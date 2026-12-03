@@ -1241,8 +1241,32 @@ export default function UserManualPage() {
                         />
                       </button>
                       {activeFaq === idx && (
-                        <div className="p-4 sm:p-5 pt-0 text-xs sm:text-sm text-slate-600 bg-slate-50/50 border-t border-slate-100 leading-relaxed">
-                          {faq.a}
+                        <div className="p-4 sm:p-5 text-xs sm:text-sm text-slate-600 bg-slate-50/70 border-t border-slate-100 leading-relaxed space-y-3">
+                          {faq.a.split('\n\n').map((block, blockIdx) => {
+                            const listMatch = block.match(/^([①②③④⑤⑥⑦⑧⑨⑩])\s*([^：:]+)[：:]\s*(.+)$/);
+                            if (listMatch) {
+                              const [, badge, heading, body] = listMatch;
+                              return (
+                                <div
+                                  key={blockIdx}
+                                  className="flex items-start gap-2.5 rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                                >
+                                  <span className="text-sky-600 font-black text-sm leading-6 shrink-0 select-none">
+                                    {badge}
+                                  </span>
+                                  <div className="space-y-0.5">
+                                    <span className="font-bold text-slate-800">{heading}：</span>
+                                    <span className="text-slate-600">{body}</span>
+                                  </div>
+                                </div>
+                              );
+                            }
+                            return (
+                              <p key={blockIdx} className="whitespace-pre-line text-slate-700 leading-relaxed">
+                                {block}
+                              </p>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
