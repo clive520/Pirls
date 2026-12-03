@@ -171,7 +171,7 @@ export const api = {
 
     /** 更新已建立的試卷（再度編輯） */
     updateTestPaper: (id: string, testPaper: Partial<TestPaper>) =>
-      request<{ success: boolean; testPaper: TestPaper; message?: string }>(
+      request<{ success: boolean; testPaper: TestPaper; recalculatedCount?: number; message?: string }>(
         `/api/teacher/test-papers/${id}`,
         {
           method: 'PUT',

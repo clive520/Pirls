@@ -671,8 +671,14 @@ A masterwork children storybook watercolor illustration for "${testPaper.title}"
     try {
       setSaving(true);
       if (isEditing && editingId) {
-        await api.teacher.updateTestPaper(editingId, testPaper);
-        alert('🎉 試卷已成功更新並同步至個人題庫！');
+        const res = await api.teacher.updateTestPaper(editingId, testPaper);
+        if (res.recalculatedCount && res.recalculatedCount > 0) {
+          alert(
+            `🎉 試卷已成功更新！同時已自動從資料庫撈取並修正 ${res.recalculatedCount} 份已考學生的考卷成績與國際量尺。`
+          );
+        } else {
+          alert('🎉 試卷已成功更新並同步至個人題庫！');
+        }
       } else {
         await api.teacher.createTestPaper(testPaper);
         alert('🎉 試卷已成功寫入資料庫並同步至個人題庫！');

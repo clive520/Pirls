@@ -1,6 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken } from '@/lib/jwt';
-import { getTestPaperById, updateTestPaper, deleteTestPaper, getTeacherClasses } from '@/lib/db';
+import {
+  getTestPaperById,
+  updateTestPaper,
+  deleteTestPaper,
+  getTeacherClasses,
+  recalculateSubmissionsForTestPaper,
+} from '@/lib/db';
+import { TestQuestion } from '@/lib/types';
+
+function hasQuestionScoringChanges(
+  prevQuestions: TestQuestion[] = [],
+  nextQuestions: TestQuestion[] = []
+): boolean {
+  if (prevQuestions.length !== nextQuestions.length) return true;
+  const prevMap = new Map(prevQuestions.map((q) => [q.id, q]));
+
+  for (const nextQ of nextQuestions) {
+    const prevQ = prevMap.get(nextQ.id);
+    if (!prevQ) return true;
+    if (
+      (prevQ.correctAnswerLabel || '').toUpperCase() !== (nextQ.correctAnswerLabel || '').toUpperCase() ||
+      prevQ.points !== nextQ.points ||
+      prevQ.processLevelNumber !== nextQ.processLevelNumber ||
+      prevQ.type !== nextQ.type
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function checkTeacher(req: NextRequest) {
   const token = req.cookies.get('pirls_token')?.value;
@@ -66,9 +95,19 @@ export async function PUT(
     return NextResponse.json({ error: '更新失敗' }, { status: 404 });
   }
 
+  let recalculatedCount = 0;
+  if (
+    Array.isArray(payload.questions) &&
+    hasQuestionScoringChanges(existing.questions, updated.questions)
+  ) {
+    const recalcResult = await recalculateSubmissionsForTestPaper(updated);
+    recalculatedCount = recalcResult.updatedCount;
+  }
+
   return NextResponse.json({
     success: true,
     testPaper: updated,
+    recalculatedCount,
   });
 }
 
