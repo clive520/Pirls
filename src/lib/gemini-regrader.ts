@@ -16,6 +16,28 @@ export interface RegradeResult {
   isAiGenerated: boolean;
 }
 
+function isTrivialBlankAnswer(studentAnswer: string): boolean {
+  const ans = (studentAnswer || '').trim();
+  return !ans || ans.length < 2 || ans === '不知道';
+}
+
+function shouldAbortModelLoop(status: number, errBodyText: string): boolean {
+  if (status === 400 || status === 401 || status === 402 || status === 403) {
+    const lower = errBodyText.toLowerCase();
+    if (
+      status === 401 ||
+      status === 402 ||
+      lower.includes('api key not valid') ||
+      lower.includes('api_key_invalid') ||
+      lower.includes('prepayment credits') ||
+      lower.includes('depleted')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * PIRLS 深度 AI 再閱卷引擎 (Gemini LLM Deep Re-grader)
  * 深入對比學生回答與課文全文，輸出具有高度教育價值與文本證據依據的診斷。
@@ -25,13 +47,20 @@ export async function regradeQuestionWithAI(params: {
   question: TestQuestion;
   studentAnswer: string;
   apiKey?: string;
+  preferredModel?: string;
 }): Promise<RegradeResult> {
-  const { testPaper, question, studentAnswer } = params;
+  const { testPaper, question, studentAnswer, preferredModel } = params;
+
+  // 空白或無效作答直接本地 0ms 判定 0 分，不浪費遠端 API 配額與等待時間
+  if (isTrivialBlankAnswer(studentAnswer)) {
+    return fallbackDeepRegrade(testPaper, question, studentAnswer);
+  }
+
   const apiKey = (params.apiKey || '').trim() || process.env.GEMINI_API_KEY?.trim();
 
   if (apiKey) {
     try {
-      const res = await callGeminiForRegrade(testPaper, question, studentAnswer, apiKey);
+      const res = await callGeminiForRegrade(testPaper, question, studentAnswer, apiKey, preferredModel);
       if (res) return res;
     } catch (err) {
       console.warn('[Gemini Regrader] API 調用失敗，啟動備援深度語意分析:', err);
@@ -42,11 +71,201 @@ export async function regradeQuestionWithAI(params: {
   return fallbackDeepRegrade(testPaper, question, studentAnswer);
 }
 
+/**
+ * 整份試卷「單次批次 AI 審題」：
+ * 一位學生只需呼叫 1 次 Gemini API 同時評閱所有非空白簡答題，將耗時由 30~60 秒縮短至 2~5 秒。
+ * 若批次解析失敗則自動降級單題與本地備援，保證 100% 完成。
+ */
+export async function regradeSubmissionBatchWithAI(params: {
+  testPaper: TestPaper;
+  items: Array<{ question: TestQuestion; studentAnswer: string }>;
+  apiKey?: string;
+  preferredModel?: string;
+}): Promise<Map<string, RegradeResult>> {
+  const { testPaper, items, preferredModel } = params;
+  const resultMap = new Map<string, RegradeResult>();
+
+  if (items.length === 0) return resultMap;
+
+  // 1. 先以 0ms 處理所有空白或無效作答
+  const pendingItems: Array<{ question: TestQuestion; studentAnswer: string }> = [];
+  for (const item of items) {
+    if (isTrivialBlankAnswer(item.studentAnswer)) {
+      resultMap.set(item.question.id, fallbackDeepRegrade(testPaper, item.question, item.studentAnswer));
+    } else {
+      pendingItems.push(item);
+    }
+  }
+
+  if (pendingItems.length === 0) return resultMap;
+
+  const apiKey = (params.apiKey || '').trim() || process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    for (const item of pendingItems) {
+      resultMap.set(item.question.id, fallbackDeepRegrade(testPaper, item.question, item.studentAnswer));
+    }
+    return resultMap;
+  }
+
+  // 若只剩 1 題，直接走單題路徑即可
+  if (pendingItems.length === 1) {
+    const only = pendingItems[0];
+    const singleRes = await regradeQuestionWithAI({
+      testPaper,
+      question: only.question,
+      studentAnswer: only.studentAnswer,
+      apiKey,
+      preferredModel,
+    });
+    resultMap.set(only.question.id, singleRes);
+    return resultMap;
+  }
+
+  // 2. 組合整份試卷批次審題 Prompt，一次批完所有非空白簡答題
+  const systemInstruction = `你是一位享譽國際的 IEA PIRLS (國際閱讀素養進展研究) 閱卷委員與國語科輔導團專家。
+請針對國小學生在同一篇文章中的多道開放簡答題作答，進行嚴謹、客觀且富有教育溫度的「批次深度再閱卷與文本關聯診斷」。
+
+【閱卷核定原則】：
+1. 寬容原則：小學生表達若非逐字照抄，只要意思相符、能指認文本核心事實或合理推論即予採認。
+2. 嚴謹原則：若純抒發主觀感受而無文本具體事實佐證，不可給滿分；配分 3 分之高階題目，必須具備深層觀點或因果對照，且至少提供 2 項文本佐證。
+3. 文本關聯深度診斷原則：
+   - 【亮點 (strength)】：點出學生回答中明確掌握了文章哪一處情節或關鍵詞。
+   - 【待加強 (weakness)】：指出與文章完整事實或滿分規準之間的具體落差與補充方向。
+
+【輸出格式強制規範】：
+請直接輸出合法的 JSON 陣列（array），陣列中的每個物件必須對應下方一道題目的 questionId，格式如下：
+[
+  {
+    "questionId": "題目ID",
+    "suggestedScore": 2,
+    "scoreCode": "20",
+    "reason": "詳細評審裁決理由...",
+    "keyEvidenceFound": ["命中之文本線索1", "線索2"],
+    "strength": "...",
+    "weakness": "...",
+    "scaffoldingTip": "...",
+    "improvedFeedback": "..."
+  }
+]`;
+
+  const questionsBlock = pendingItems
+    .map(({ question: q, studentAnswer }, idx) => {
+      const rubric = q.rubric;
+      const criteriaText = rubric?.criteria
+        ? rubric.criteria
+            .map((c) => `  - 【${c.score} 分】：${c.description} (關鍵證據: ${c.keyEvidenceNeeded?.join('、') || '無'})`)
+            .join('\n')
+        : '  - 依據文章事實合理推論';
+
+      return `--- 第 ${idx + 1} 題 (questionId: "${q.id}") ---
+題目（滿分 ${q.points} 分，層次 ${q.processLevel}）：${q.prompt}
+滿分參考示範：${rubric?.sampleFullCreditAnswer || '完整回答要點並附佐證'}
+給分階梯：
+${criteriaText}
+學生作答："${studentAnswer}"`;
+    })
+    .join('\n\n');
+
+  const userPrompt = `【文章標題】《${testPaper.title}》（${testPaper.targetGrade} 年級，${testPaper.textType === 'literary' ? '文學性故事' : '訊息性科普'}）
+【文章全文節錄】
+${testPaper.articleContent.slice(0, 1800)}
+
+【待批次閱卷題目與學生作答清單（共 ${pendingItems.length} 題）】
+${questionsBlock}
+
+請輸出包含以上全部 ${pendingItems.length} 道題目診斷結果的純 JSON 陣列。`;
+
+  const allModels = await getAvailableGeminiModels(apiKey, preferredModel);
+  const modelsToTry = allModels.slice(0, 3);
+
+  for (const model of modelsToTry) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        if (shouldAbortModelLoop(response.status, errText)) {
+          console.warn(`[Gemini Regrader Batch] 授權或額度異常 (${response.status})，中止空轉`);
+          break;
+        }
+        continue;
+      }
+
+      const data = await response.json();
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
+
+      const parsed = extractAndParseJSON<any>(rawText);
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.results) ? parsed.results : null;
+      if (!list) continue;
+
+      for (const item of pendingItems) {
+        const matched = list.find((r: any) => r?.questionId === item.question.id);
+        if (matched) {
+          const validScore = Math.max(0, Math.min(item.question.points, Number(matched.suggestedScore) || 0));
+          resultMap.set(item.question.id, {
+            questionId: item.question.id,
+            suggestedScore: validScore,
+            maxScore: item.question.points,
+            scoreCode:
+              matched.scoreCode ||
+              (validScore === item.question.points ? `${validScore}0` : validScore > 0 ? '11' : '79'),
+            reason: matched.reason || '經 AI 深度語意分析核定。',
+            keyEvidenceFound: Array.isArray(matched.keyEvidenceFound) ? matched.keyEvidenceFound : [],
+            strength: matched.strength || '能結合文章情節提出合理解答。',
+            weakness:
+              matched.weakness ||
+              (validScore < item.question.points
+                ? '若能補充更多課文具體情節與文本佐證，將能更臻完備。'
+                : '答題邏輯完整且與文本脈絡緊密吻合，表現極佳！'),
+            scaffoldingTip: matched.scaffoldingTip,
+            improvedFeedback: matched.improvedFeedback,
+            isAiGenerated: true,
+          });
+        }
+      }
+
+      // 針對極少數漏傳的題目補上本地備援，確保全數有結果
+      for (const item of pendingItems) {
+        if (!resultMap.has(item.question.id)) {
+          resultMap.set(item.question.id, fallbackDeepRegrade(testPaper, item.question, item.studentAnswer));
+        }
+      }
+
+      return resultMap;
+    } catch (e) {
+      console.warn(`[Gemini Regrader Batch] model ${model} 調用異常:`, e);
+    }
+  }
+
+  // 若批次 API 全部超時或異常，快速以本地語意備援完成，絕不無限轉圈
+  for (const item of pendingItems) {
+    if (!resultMap.has(item.question.id)) {
+      resultMap.set(item.question.id, fallbackDeepRegrade(testPaper, item.question, item.studentAnswer));
+    }
+  }
+  return resultMap;
+}
+
 async function callGeminiForRegrade(
   testPaper: TestPaper,
   question: TestQuestion,
   studentAnswer: string,
-  apiKey: string
+  apiKey: string,
+  preferredModel?: string
 ): Promise<RegradeResult | null> {
   const rubric = question.rubric;
   const criteriaText = rubric?.criteria
@@ -93,8 +312,9 @@ ${criteriaText}
 
 請以專業閱卷委員視角，對照文章內容與學生作答，輸出建議給分、審閱理由、找到的文本證據、深入的文本關聯【亮點】與具體指出落差的【待加強】指引。`;
 
-  // 優先動態探測當前活躍 Gemini 模型（優先 gemini-3.8-flash 等現役型號）
-  const modelsToTry = await getAvailableGeminiModels(apiKey);
+  // 優先動態探測當前活躍 Gemini 模型（限制最多嘗試前 3 個快速模型 + 15s 嚴格逾時）
+  const allModels = await getAvailableGeminiModels(apiKey, preferredModel);
+  const modelsToTry = allModels.slice(0, 3);
 
   for (const model of modelsToTry) {
     try {
@@ -102,6 +322,7 @@ ${criteriaText}
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -112,7 +333,13 @@ ${criteriaText}
         }),
       });
 
-      if (!response.ok) continue;
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        if (shouldAbortModelLoop(response.status, errText)) {
+          break;
+        }
+        continue;
+      }
 
       const data = await response.json();
       const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;

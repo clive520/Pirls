@@ -27,16 +27,24 @@ export class ApiClientError extends Error {
 /**
  * 統一底層 HTTP Request 工具函式
  */
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
+async function request<T>(
+  url: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs, signal: customSignal, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
+  if (!headers.has('Content-Type') && fetchOptions.body && typeof fetchOptions.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
+
+  const effectiveSignal =
+    customSignal ?? (timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined);
 
   // 預設 cache: 'no-store' 確保動態數據即時更新
   const res = await fetch(url, {
     cache: 'no-store',
-    ...options,
+    ...fetchOptions,
+    signal: effectiveSignal,
     headers,
   });
 
@@ -126,15 +134,18 @@ export interface TeacherSubmissionDetailResponse {
 // 領域命名空間 API
 // =========================================================================
 
-function getStoredGeminiApiKey(): string | undefined {
-  if (typeof window === 'undefined') return undefined;
+function getStoredGeminiConfig(): { apiKey?: string; preferredModel?: string } {
+  if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem('pirls_ai_vault');
-    if (!raw) return undefined;
+    if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed?.apiKeys?.gemini || undefined;
+    return {
+      apiKey: parsed?.apiKeys?.gemini || undefined,
+      preferredModel: parsed?.preferredModels?.gemini || undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -308,7 +319,8 @@ export const api = {
         }>;
       }>(`/api/teacher/submissions/${submissionId}/ai-regrade`, {
         method: 'POST',
-        body: JSON.stringify({ questionId, apiKey: getStoredGeminiApiKey() }),
+        timeoutMs: 45000,
+        body: JSON.stringify({ questionId, ...getStoredGeminiConfig() }),
       }),
 
     /** 一鍵對整份試卷的開放簡答題執行 AI 深度再閱卷核定並存庫 */
@@ -320,7 +332,8 @@ export const api = {
         regradedCount: number;
       }>(`/api/teacher/submissions/${submissionId}/auto-regrade-all`, {
         method: 'POST',
-        body: JSON.stringify({ apiKey: getStoredGeminiApiKey() }),
+        timeoutMs: 45000,
+        body: JSON.stringify(getStoredGeminiConfig()),
       }),
 
     /** 呼叫 AI 提煉四層次思維能力落點分析與學生具體改進建議 (支援 saveToDb: true 自動存庫) */
@@ -333,7 +346,8 @@ export const api = {
         `/api/teacher/submissions/${submissionId}/ai-pedagogical-advice`,
         {
           method: 'POST',
-          body: JSON.stringify({ currentScores, saveToDb, apiKey: getStoredGeminiApiKey() }),
+          timeoutMs: 45000,
+          body: JSON.stringify({ currentScores, saveToDb, ...getStoredGeminiConfig() }),
         }
       ),
 

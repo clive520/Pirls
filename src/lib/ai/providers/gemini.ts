@@ -11,12 +11,20 @@ import {
 
 export { ACTIVE_FLASH_PRIORITY };
 
+const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
+const availableModelsCache = new Map<string, { models: string[]; expiresAt: number }>();
+
 /**
  * 動態探測該 API Key 當前可用且支援 generateContent 的文字推薦模型清單
  * 優先順序：3.8-flash > 3.6-flash > 3.5-flash > 3.5-flash-lite > 3.1-flash-lite > 2.5-flash-lite > Gemini 4
  */
 export async function getAvailableGeminiModels(apiKey: string, preferredModel?: string): Promise<string[]> {
   const preferred = normalizePreferredGeminiModel(preferredModel);
+  const cacheKey = `${apiKey}::${preferred}`;
+  const cached = availableModelsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.models;
+  }
 
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
@@ -60,6 +68,14 @@ export async function getAvailableGeminiModels(apiKey: string, preferredModel?: 
       // 最終保底備援
       if (!candidates.includes('gemini-3.8-flash')) candidates.push('gemini-3.8-flash');
       if (!candidates.includes('gemini-3.5-flash-lite')) candidates.push('gemini-3.5-flash-lite');
+
+      if (availableModelsCache.size > 50) {
+        availableModelsCache.clear();
+      }
+      availableModelsCache.set(cacheKey, {
+        models: candidates,
+        expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+      });
 
       return candidates;
     }

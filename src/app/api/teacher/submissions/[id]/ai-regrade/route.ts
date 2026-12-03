@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken } from '@/lib/jwt';
 import { getSubmissionById, getTestPaperById, saveSubmissionDirectly } from '@/lib/db';
-import { regradeQuestionWithAI } from '@/lib/gemini-regrader';
+import { regradeQuestionWithAI, regradeSubmissionBatchWithAI } from '@/lib/gemini-regrader';
 
 export async function POST(
   req: NextRequest,
@@ -32,6 +32,7 @@ export async function POST(
     const body = await req.json().catch(() => ({}));
     const { questionId } = body;
     const apiKey = (body.apiKey || '').trim() || process.env.GEMINI_API_KEY?.trim();
+    const preferredModel = (body.preferredModel || '').trim() || undefined;
 
     // 篩選欲重新評閱之題目 (若指定 questionId 則只針對該題，否則針對全卷開放簡答題)
     const targetAnswers = questionId
@@ -43,17 +44,34 @@ export async function POST(
     }
 
     const regradeResults = [];
+    const targetItems = targetAnswers
+      .map((ans) => {
+        const q = testPaper.questions.find((item) => item.id === ans.questionId);
+        if (!q) return null;
+        return { ans, question: q, studentAnswer: ans.studentAnswer };
+      })
+      .filter((x): x is { ans: (typeof targetAnswers)[number]; question: NonNullable<(typeof testPaper.questions)[number]>; studentAnswer: string } => x !== null);
 
-    for (const ans of targetAnswers) {
-      const q = testPaper.questions.find((item) => item.id === ans.questionId);
-      if (!q) continue;
+    const batchResults =
+      targetItems.length > 1
+        ? await regradeSubmissionBatchWithAI({
+            testPaper,
+            items: targetItems.map(({ question, studentAnswer }) => ({ question, studentAnswer })),
+            apiKey,
+            preferredModel,
+          })
+        : null;
 
-      const result = await regradeQuestionWithAI({
-        testPaper,
-        question: q,
-        studentAnswer: ans.studentAnswer,
-        apiKey,
-      });
+    for (const { ans, question: q } of targetItems) {
+      const result = batchResults
+        ? batchResults.get(q.id)!
+        : await regradeQuestionWithAI({
+            testPaper,
+            question: q,
+            studentAnswer: ans.studentAnswer,
+            apiKey,
+            preferredModel,
+          });
 
       // 同步更新 ans 裡的 aiFeedback 與 aiRegradeSuggestion
       ans.aiRegraded = true;

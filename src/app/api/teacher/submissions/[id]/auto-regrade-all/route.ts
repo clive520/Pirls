@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken } from '@/lib/jwt';
 import { getSubmissionById, getTestPaperById, saveSubmissionDirectly, getTestPaperSubmissions } from '@/lib/db';
-import { regradeQuestionWithAI } from '@/lib/gemini-regrader';
+import { regradeSubmissionBatchWithAI } from '@/lib/gemini-regrader';
 import {
   calculatePIRLSScaleScore,
   getBenchmarkInfo,
@@ -29,6 +29,7 @@ export async function POST(
 
     const body = await req.json().catch(() => ({}));
     const apiKey = (body.apiKey || '').trim() || process.env.GEMINI_API_KEY?.trim();
+    const preferredModel = (body.preferredModel || '').trim() || undefined;
 
     const submissionId = params.id;
     const submission = await getSubmissionById(submissionId);
@@ -48,45 +49,47 @@ export async function POST(
 
     let regradedCount = 0;
 
-    // 逐題調用 AI 進行深度語意審核與規準對齊
-    for (const ans of constructedAnswers) {
-      const q = testPaper.questions.find((item) => item.id === ans.questionId);
-      if (!q) continue;
+    // 準備待批改項目，單次批次呼叫 AI 同時審閱整份試卷的所有非空白簡答題
+    const batchItems = constructedAnswers
+      .map((ans) => {
+        const q = testPaper.questions.find((item) => item.id === ans.questionId);
+        if (!q) return null;
+        return { ans, question: q, studentAnswer: ans.studentAnswer || '' };
+      })
+      .filter((x): x is { ans: (typeof constructedAnswers)[number]; question: NonNullable<(typeof testPaper.questions)[number]>; studentAnswer: string } => x !== null);
 
-      try {
-        const regradeRes = await regradeQuestionWithAI({
-          testPaper,
-          question: q,
-          studentAnswer: ans.studentAnswer || '',
-          apiKey,
-        });
+    const batchResults = await regradeSubmissionBatchWithAI({
+      testPaper,
+      items: batchItems.map(({ question, studentAnswer }) => ({ question, studentAnswer })),
+      apiKey,
+      preferredModel,
+    });
 
-        if (regradeRes) {
-          const original = ans.originalScore !== undefined ? ans.originalScore : ans.score;
-          const validScore = Math.max(0, Math.min(ans.points, Number(regradeRes.suggestedScore)));
+    for (const { ans, question: q } of batchItems) {
+      const regradeRes = batchResults.get(q.id);
+      if (!regradeRes) continue;
 
-          ans.originalScore = original;
-          ans.score = validScore;
-          ans.code = regradeRes.scoreCode;
-          ans.aiRegraded = true;
-          ans.aiRegradeSuggestion = {
-            suggestedScore: validScore,
-            reason: regradeRes.reason,
-            evidenceFound: regradeRes.keyEvidenceFound,
-            improvedFeedback: regradeRes.improvedFeedback,
-          };
-          ans.aiFeedback = {
-            strength: regradeRes.strength,
-            weakness: regradeRes.weakness,
-            scaffoldingTip: regradeRes.scaffoldingTip || '試著對照文章關鍵字再思考看看',
-            evidenceFound: regradeRes.keyEvidenceFound.length > 0,
-            evidenceDetails: regradeRes.keyEvidenceFound,
-          };
-          regradedCount++;
-        }
-      } catch (qErr) {
-        console.warn(`[Auto-Regrade] 題目 ${q.questionNumber} AI 審閱跳過:`, qErr);
-      }
+      const original = ans.originalScore !== undefined ? ans.originalScore : ans.score;
+      const validScore = Math.max(0, Math.min(ans.points, Number(regradeRes.suggestedScore)));
+
+      ans.originalScore = original;
+      ans.score = validScore;
+      ans.code = regradeRes.scoreCode;
+      ans.aiRegraded = true;
+      ans.aiRegradeSuggestion = {
+        suggestedScore: validScore,
+        reason: regradeRes.reason,
+        evidenceFound: regradeRes.keyEvidenceFound,
+        improvedFeedback: regradeRes.improvedFeedback,
+      };
+      ans.aiFeedback = {
+        strength: regradeRes.strength,
+        weakness: regradeRes.weakness,
+        scaffoldingTip: regradeRes.scaffoldingTip || '試著對照文章關鍵字再思考看看',
+        evidenceFound: regradeRes.keyEvidenceFound.length > 0,
+        evidenceDetails: regradeRes.keyEvidenceFound,
+      };
+      regradedCount++;
     }
 
     // 重新彙整四層次得分與全卷總分
