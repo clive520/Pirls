@@ -267,6 +267,54 @@ export async function saveSubmissionDirectly(submission: ExamSubmission): Promis
   return submission;
 }
 
+function resolveCorrectOptionForQuestion(q: TestPaper['questions'][number]) {
+  const correctOpt =
+    q.options?.find((o) => o.isCorrect) ||
+    q.options?.find(
+      (o) => o.label.toUpperCase() === (q.correctAnswerLabel || '').trim().toUpperCase()
+    );
+  const correctLabel = (correctOpt?.label || q.correctAnswerLabel || '').trim();
+  return { correctOpt, correctLabel };
+}
+
+/**
+ * 檢查是否已有繳交考卷之選擇題對錯、得分或題目配分與目前試卷設定不一致
+ * （例如在自動重算功能上線前就已修正過試卷正解的歷史遺留資料）
+ */
+export async function hasOutOfSyncSubmissions(testPaper: TestPaper): Promise<boolean> {
+  await syncCloudOnBoot();
+  const state = ensureLocalDB();
+  const matchingSubs = Object.values(state.submissions || {}).filter(
+    (s) => s.testPaperId === testPaper.id
+  );
+  if (matchingSubs.length === 0) return false;
+
+  const questionById = new Map(testPaper.questions.map((q) => [q.id, q]));
+  const questionByNumber = new Map(testPaper.questions.map((q) => [q.questionNumber, q]));
+
+  for (const sub of matchingSubs) {
+    for (const ans of sub.answers || []) {
+      const q = questionById.get(ans.questionId) || questionByNumber.get(ans.questionNumber);
+      if (!q) continue;
+
+      if (q.points !== ans.points || q.processLevelNumber !== ans.processLevelNumber) {
+        return true;
+      }
+
+      if (q.type === 'multiple_choice') {
+        const studentAns = (ans.studentAnswer || '').trim().toUpperCase();
+        const { correctLabel } = resolveCorrectOptionForQuestion(q);
+        const expectedCorrect = studentAns === correctLabel.toUpperCase();
+        const expectedScore = expectedCorrect ? q.points : 0;
+        if (ans.isCorrect !== expectedCorrect || ans.score !== expectedScore) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * 當教師修改試卷（如更正選擇題正解、調整配分或認知層次）並儲存時，
  * 自動從資料庫撈取所有已繳交該試卷的學生考卷，重算選擇題對錯、四層次得分、PIRLS 量尺與 PR。
@@ -309,9 +357,7 @@ export async function recalculateSubmissionsForTestPaper(
 
       if (q.type === 'multiple_choice') {
         const studentAns = (ans.studentAnswer || '').trim();
-        const correctOpt = q.options?.find((o) => o.isCorrect) ||
-          q.options?.find((o) => o.label.toUpperCase() === (q.correctAnswerLabel || '').trim().toUpperCase());
-        const correctLabel = (correctOpt?.label || q.correctAnswerLabel || '').trim();
+        const { correctOpt, correctLabel } = resolveCorrectOptionForQuestion(q);
         const isCorrect = studentAns.toUpperCase() === correctLabel.toUpperCase();
         const newScore = isCorrect ? q.points : 0;
         const opt = q.options?.find((o) => o.label.toUpperCase() === studentAns.toUpperCase());

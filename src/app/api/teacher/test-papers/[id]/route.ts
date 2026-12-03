@@ -6,6 +6,7 @@ import {
   deleteTestPaper,
   getTeacherClasses,
   recalculateSubmissionsForTestPaper,
+  hasOutOfSyncSubmissions,
 } from '@/lib/db';
 import { TestQuestion } from '@/lib/types';
 
@@ -116,8 +117,9 @@ export async function PUT(
 
   let recalculatedCount = 0;
   if (
-    Array.isArray(payload.questions) &&
-    hasQuestionScoringChanges(prevQuestions, updated.questions)
+    (Array.isArray(payload.questions) &&
+      hasQuestionScoringChanges(prevQuestions, updated.questions)) ||
+    (await hasOutOfSyncSubmissions(updated))
   ) {
     const recalcResult = await recalculateSubmissionsForTestPaper(updated);
     recalculatedCount = recalcResult.updatedCount;

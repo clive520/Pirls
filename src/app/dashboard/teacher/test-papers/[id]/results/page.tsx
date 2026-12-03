@@ -117,6 +117,7 @@ export default function TeacherTestResultsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [recalculating, setRecalculating] = useState(false);
 
   // 排序與篩選狀態
   const [sortField, setSortField] = useState<SortField>('seatNumber');
@@ -138,6 +139,27 @@ export default function TeacherTestResultsPage() {
   });
 
   const stopQueueRef = useRef(false);
+
+  const handleRecalculateSubmissions = async () => {
+    if (recalculating) return;
+    try {
+      setRecalculating(true);
+      const res = await fetch(`/api/teacher/test-papers/${testId}/recalculate`, {
+        method: 'POST',
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || '重新計分失敗');
+      }
+      setToastMsg(`✅ 已依目前題庫正解與配分，重新校正 ${json.updatedCount || 0} 份學生考卷成績！`);
+      setTimeout(() => setToastMsg(''), 5000);
+      await fetchResults();
+    } catch (err: any) {
+      alert('重新校正失敗：' + (err.message || '請稍後再試'));
+    } finally {
+      setRecalculating(false);
+    }
+  };
 
   const fetchResults = async () => {
     try {
@@ -618,6 +640,17 @@ export default function TeacherTestResultsPage() {
               <TrendingUp className="w-3.5 h-3.5 text-indigo-600" />
               <span>前後測雷達對照</span>
             </Link>
+
+            <button
+              type="button"
+              onClick={handleRecalculateSubmissions}
+              disabled={recalculating}
+              className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold inline-flex items-center space-x-1 transition border border-amber-200/80 shadow-sm text-xs disabled:opacity-60"
+              title="依題庫最新標準答案與配分，重新校正所有已繳交考卷之選擇題與總分/量尺（保留簡答題人工批閱分數）"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-amber-600 ${recalculating ? 'animate-spin' : ''}`} />
+              <span>{recalculating ? '校正中...' : '依正解重算選擇題'}</span>
+            </button>
 
             <a
               href={`/api/teacher/test-papers/${testPaper.id}/export`}
